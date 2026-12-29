@@ -8,6 +8,8 @@
 
 <p align="center"><strong>An agent harness for learning.</strong></p>
 
+> **Knowledge graph fork** · [Run this checkout from source](#development-and-support) with Node 26 to use the graph fixes. The download link below points to the upstream desktop release. [See how this fork handles source history and lesson selections.](docs/architecture.md#read-model-and-other-writers)
+
 <p align="center">
   <a href="https://learnharness.ai">Download</a> ·
   <a href="#how-it-works">How it works</a> ·
