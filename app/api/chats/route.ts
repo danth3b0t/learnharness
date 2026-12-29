@@ -1,4 +1,4 @@
-import { graphSelectionOverflow, isPluginSessionKindId, type ChatListItem, type GraphContextPick } from "@/src/core";
+import { graphSelectionOverflow, isPluginSessionKindId, type ChatListItem, type SessionGraphPick } from "@/src/core";
 import { compactionInFlight, createBoundPluginSession, createChat, isTurnRunning, listChats, readSettingsRecord, sessionGraphContext, stores, titleFromPrompt } from "@/src/server";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -26,8 +26,9 @@ export async function POST(req: Request) {
 	if (!Array.isArray(picks)) return invalid();
 	const overflow = graphSelectionOverflow(picks.length);
 	if (overflow) return Response.json({ code: "graph-selection-too-large", error: overflow }, { status: 400 });
-	if (!picks.every((p): p is GraphContextPick => p !== null && typeof p === "object" &&
-		typeof p.id === "string" && p.id.length > 0 && typeof p.name === "string" && typeof p.statement === "string")) return invalid();
+	if (!picks.every((p): p is SessionGraphPick => p !== null && typeof p === "object" &&
+		typeof p.id === "string" && p.id.length > 0 && typeof p.name === "string" && typeof p.statement === "string" &&
+		(p.expectedSupport === undefined || typeof p.expectedSupport === "string"))) return invalid();
 	if (new Set(picks.map((p) => p.id)).size !== picks.length) return invalid();
 	const context = picks.length > 0 ? sessionGraphContext(picks) : undefined;
 	if (context === null) {

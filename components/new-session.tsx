@@ -19,14 +19,14 @@ import { ComposerActions, NodePickerControl } from "@/components/composer-action
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { GraphSelectionError, SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
-import type { ChatKind, ChatSettings, GraphSnapshot, PluginSessionKindId, PluginSessionShape } from "@/src/core";
+import type { ChatKind, ChatSettings, GraphSnapshot, SessionGraphPick, PluginSessionKindId, PluginSessionShape } from "@/src/core";
 import { graphSelectionOverflow, isPluginSessionKindId } from "@/src/core";
 import { graphPicksFor, sessionKindOf } from "@/components/session-kind-catalog";
 import { useKindCatalog } from "@/components/session-kind-icon";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
-export type DraftPick = { id: string; name: string; statement: string };
+export type DraftPick = SessionGraphPick;
 
 /**
  * The sessionless draft view at /chat/new (owner, 2026-09-13): "+ New
@@ -420,16 +420,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 						fileSources={snapshot?.fileSources ?? {}}
 						onClose={() => setPickerOpen(false)}
 						selectMode
-						controlledSelection={new Set(picks.map((p) => p.id))}
-						onSelectionChange={(ids) => {
-							const byId = new Map((snapshot?.propositions ?? []).map((n) => [n.id, n]));
-							const next: DraftPick[] = [];
-							for (const id of ids) {
-								const n = byId.get(id);
-								if (n) next.push({ id: n.id, name: n.name, statement: n.statement });
-							}
-							applyPicks(next);
-						}}
+						sessionPicker={{ picks, onChange: applyPicks }}
 					/>
 				}
 				setupCta={

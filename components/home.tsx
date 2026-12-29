@@ -20,7 +20,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
 import { GraphSelectionError, SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
-import { graphSelectionOverflow, type ChatKind, type GraphContextPick, type TurnUsage } from "@/src/core";
+import { graphSelectionOverflow, type ChatKind, type SessionGraphPick, type TurnUsage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { SessionKindIcon } from "@/components/session-kind-icon";
@@ -219,16 +219,14 @@ export function Home({
 	const mode: ChatKind = kinds.some((kind) => kind.id === chosenMode) ? chosenMode : kinds[0]?.id ?? "teach";
 	const shape = kinds.find((kind) => kind.id === mode)?.shape;
 	const practiceShaped = shape === "practice";
-	const [practiceProps, setPracticeProps] = useState<GraphContextPick[]>([]);
-	const applyPicks = (picks: GraphContextPick[]) => {
+	const [practiceProps, setPracticeProps] = useState<SessionGraphPick[]>([]);
+	const applyPicks = (picks: SessionGraphPick[]) => {
 		setStartError(undefined);
 		setPracticeProps(picks);
 	};
 	const overflow = onGraph && graphSelectionOverflow(practiceProps.length);
 	const warning = overflow || startError;
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
-	// The chain table is CONTROLLED off this id set (the lifted pick).
-	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
 
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while a
 	 * run is live with the topic still deferred in the run's buffer — stop
@@ -336,15 +334,13 @@ export function Home({
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
-						practiceSelection={pickedIds}
-						onPracticeSelectionChange={applyPicks}
+						sessionPicker={{ picks: practiceProps, onChange: applyPicks }}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				) : (
 					<MinimalHome
 						chainSelectOpen={chainSelectOpen}
-						practiceSelection={pickedIds}
-						onPracticeSelectionChange={applyPicks}
+						sessionPicker={{ picks: practiceProps, onChange: applyPicks }}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				)}

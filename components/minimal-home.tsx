@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { ListTreeIcon } from "lucide-react";
-import { ChainTableOverlay } from "@/components/chain-table.tsx";
+import { ChainTableOverlay, type SessionPicker } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { Hint } from "@/components/ui/hint";
@@ -83,15 +83,13 @@ export function KnowledgeSummary({
 
 export function MinimalHome({
 	chainSelectOpen = false,
-	practiceSelection,
-	onPracticeSelectionChange,
+	sessionPicker,
 	onChainSelectClose,
 }: {
 	/** The lifted pick set drives the overlay's select mode (Done instead
 	 * of the delete fence); the chip in home's composer reflects it. */
 	chainSelectOpen?: boolean;
-	practiceSelection?: ReadonlySet<string>;
-	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
+	sessionPicker?: SessionPicker;
 	onChainSelectClose?: () => void;
 }) {
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
@@ -182,7 +180,7 @@ export function MinimalHome({
 			    order, so a full-bleed surface covering the drag band must
 			    paint after everything it covers. */}
 			<ChainTableOverlay
-				open={chainsOpen}
+				open={chainsOpen && (!chainSelectOpen || !!snapshot)}
 				nodes={snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}
@@ -192,18 +190,7 @@ export function MinimalHome({
 					onChainSelectClose?.();
 				}}
 				selectMode={chainSelectOpen}
-				controlledSelection={practiceSelection}
-				onSelectionChange={(ids) => {
-					// Resolve ids → nodes against the live snapshot; the
-					// caller holds the pick set (count + seed).
-					const props = snapshot?.propositions ?? [];
-					const picked: { id: string; name: string; statement: string }[] = [];
-					for (const id of ids) {
-						const n = props.find((node) => node.id === id);
-						if (n) picked.push({ id: n.id, name: n.name, statement: n.statement });
-					}
-					onPracticeSelectionChange?.(picked);
-				}}
+				sessionPicker={sessionPicker}
 			/>
 		</div>
 	);

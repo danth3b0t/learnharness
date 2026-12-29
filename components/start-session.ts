@@ -1,6 +1,6 @@
 import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "./opening-prompt";
 import { ClipboardImageDraft } from "./clipboard-images";
-import { graphSelectionOverflow, type GraphContextPick } from "@/src/core";
+import { graphSelectionOverflow, type SessionGraphPick } from "@/src/core";
 
 /** Only display selection errors we recognize. Other failures keep the
  *  normal retry message and the composer's pending draft. */
@@ -10,7 +10,7 @@ interface SessionCreation {
 	title: string;
 	/** practice, or a plugin session kind's full id (stage C). */
 	kind?: "practice" | `${string}:${string}`;
-	graphContext?: { propositions: readonly GraphContextPick[] };
+	graphContext?: { propositions: readonly SessionGraphPick[] };
 }
 
 /** Per source-composer instance. Retain a successful creation if storage

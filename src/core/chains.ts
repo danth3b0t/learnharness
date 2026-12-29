@@ -1,4 +1,5 @@
 import type { GraphNode } from "./contracts/graph.ts";
+import type { GraphContextPick } from "./native-messages.ts";
 import { stripModelValueDebris } from "./value-debris.ts";
 
 /** Shared by the picker, both composers, and the session creation route. */
@@ -69,6 +70,45 @@ export function graphSelection(nodes: ReadonlyArray<{ id: string }>, chains: rea
 	return { chains: included, outside };
 }
 
+/** Only the picker and creation request use expectedSupport. Older clients
+ *  send plain picks. The server always rebuilds arguments from the graph. */
+export type SessionGraphPick = GraphContextPick & { expectedSupport?: string };
+
+/** Capture only relationships that affect the preview. Changes to layout,
+ *  unrelated nodes and duplicate sources should never interrupt a draft. */
+export function previewGraphPicks(ids: Iterable<string>, nodes: readonly GraphContextPick[], visibleChains: readonly ReasoningChain[]) {
+	const byId = new Map(nodes.map((n) => [n.id, n]));
+	const selected = Array.from(ids, (id) => byId.get(id)).filter((n) => n !== undefined);
+	const { chains, outside } = graphSelection(selected, visibleChains);
+	const incoming = new Map<string, string[][]>();
+	for (const { conclusion, premises } of chains) {
+		if (!premises.length) continue;
+		const routes = incoming.get(conclusion) ?? [];
+		routes.push(premises);
+		incoming.set(conclusion, routes);
+	}
+	const picks = selected.map(({ id, name, statement }) => ({
+		id, name, statement, expectedSupport: JSON.stringify([incoming.get(id) ?? [], outside.has(id)]),
+	}));
+	// If a complete argument survives, flag the omitted alternative separately.
+	const alternatives = [...outside].filter((id) => incoming.has(id));
+	for (const id of alternatives) outside.delete(id);
+	return { picks, chains, outside, alternatives };
+}
+
+export function graphPickChanges(saved: readonly SessionGraphPick[], live: readonly SessionGraphPick[]) {
+	const byId = new Map(live.map((p) => [p.id, p]));
+	const removed: string[] = [];
+	const changed: string[] = [];
+	for (const pick of saved) {
+		const next = byId.get(pick.id);
+		if (!next) removed.push(pick.name);
+		else if (pick.name !== next.name || pick.statement !== next.statement ||
+			(pick.expectedSupport !== undefined && pick.expectedSupport !== next.expectedSupport)) changed.push(pick.name);
+	}
+	return removed.length || changed.length ? { removed, changed } : null;
+}
+
 /** Resolve ONE target string to a canonical proposition id (owner round
  *  9, 2026-10-05 — the mastery-trace contract): id first (exact), then
  *  name (case-insensitive, trimmed — names are presentational handles,
@@ -98,9 +138,11 @@ export function graphContextLabels(nodes: ReadonlyArray<Pick<GraphNode, "id" | "
 	const counts = new Map<string, number>();
 	const key = (name: string) => name.trim().toLowerCase();
 	for (const { name } of nodes) counts.set(key(name), (counts.get(key(name)) ?? 0) + 1);
-	return Object.fromEntries(nodes.map(({ id, name }) => [
-		id, { name: counts.get(key(name)) === 1 ? name : `[${id}] ${name}` },
-	]));
+	return Object.fromEntries(nodes.map(({ id, name }) => {
+		// A single "X, Y" must not look like the pair X and Y.
+		const label = /[,→"\n\r]|^\[|\((?:no premises|premises outside selection)\)/.test(name) ? JSON.stringify(name) : name;
+		return [id, { name: counts.get(key(name)) === 1 ? label : `[${id}] ${label}` }];
+	}));
 }
 
 /** Format the selected premises and conclusion using the same labels

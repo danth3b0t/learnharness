@@ -4,8 +4,8 @@ import type { GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { getVisibleGraph, graphSnapshot } from "../core/graph.ts";
-import { formatChainLine, graphContextLabels, graphSelection } from "../core/chains.ts";
-import { newGraphContextMessage, type GraphContextPick } from "../core/native-messages.ts";
+import { formatChainLine, graphContextLabels, graphPickChanges, previewGraphPicks, type SessionGraphPick } from "../core/chains.ts";
+import { newGraphContextMessage } from "../core/native-messages.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import {
 	deleteNodeTraces,
@@ -30,19 +30,15 @@ export function graphView(): GraphSnapshot {
 /** Resolve the entire selection against one merged, simplified graph.
  *  A changed or removed node requires a new pick. Never mix a stale
  *  statement with live relationships or read individual source rows. */
-export function sessionGraphContext(picks: readonly GraphContextPick[]) {
+export function sessionGraphContext(picks: readonly SessionGraphPick[]) {
 	const graph = getVisibleGraph(stores.graphStore);
-	const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-	const selected: GraphContextPick[] = [];
-	for (const pick of picks) {
-		const node = byId.get(pick.id);
-		if (!node || node.name !== pick.name || node.statement !== pick.statement) return null;
-		selected.push({ id: node.id, name: node.name, statement: node.statement });
-	}
+	const preview = previewGraphPicks(picks.map((p) => p.id), graph.nodes, graph.chains);
+	if (graphPickChanges(picks, preview.picks)) return null;
+	const selected = preview.picks.map(({ id, name, statement }) => ({ id, name, statement }));
 	const labels = graphContextLabels(selected);
-	const { chains, outside } = graphSelection(selected, graph.chains);
-	const lines = chains.map((chain) => formatChainLine(chain, labels, outside));
-	return newGraphContextMessage(selected, lines);
+	const lines = preview.chains.map((chain) => formatChainLine(chain, labels, preview.outside));
+	const notes = preview.alternatives.map((id) => `Another argument for ${labels[id]!.name} has premises outside the selection.`);
+	return newGraphContextMessage(selected, lines, notes);
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

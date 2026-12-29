@@ -30,6 +30,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 const { projectView } = await import("../src/core/view.ts");
 const { POST } = await import("../app/api/chats/route.ts");
 const { GET: readMap } = await import("../app/api/graph/route.ts");
+const { previewGraphPicks } = await import("../src/core/chains.ts");
 const { initialPromptOwed } = await import("../components/chat.tsx");
 const { chatStore } = await import("../src/store/chats.ts");
 const { graphStore } = await import("../src/store/graph.ts");
@@ -173,6 +174,56 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 			const line = chains.find((line) => line.includes(id));
 			assert.ok(line && content.includes(line));
 		}
+	});
+
+	it("does not confuse a single label with a list of premises or another arrow", async () => {
+		const x = seed("n_x", "X");
+		const y = seed("n_y", "Y");
+		const xy = seed("n_xy", "X, Y");
+		const arrow = seed("n_arrow", "X → Y");
+		const goal = seed("n_goal", "Goal");
+		assertChain("arg_both", [x.id, y.id], goal.id);
+		assertChain("arg_one", [xy.id], goal.id);
+		assertChain("arg_arrow", [arrow.id], goal.id);
+		const { chains, content } = await markerFor([x, y, xy, arrow, goal]);
+		assert.equal(new Set(chains).size, 3);
+		assert.ok(chains.includes("X, Y → Goal"));
+		assert.ok(chains.includes('"X, Y" → Goal'));
+		assert.ok(content.includes('"X → Y" → Goal'));
+	});
+
+	it("preserves complete arguments when another route to a conclusion is outside the selection", async () => {
+		const a = seed("n_origin", "Origin");
+		const b = seed("n_other", "Other");
+		const extra = seed("n_extra_route", "Extra route");
+		const goal = seed("n_outcome", "Outcome");
+		for (const { id } of [a, b, extra]) assertChain("arg_" + id, [id], goal.id);
+		const { chains, content } = await markerFor([a, b, goal]);
+		assert.deepEqual(chains, ["Origin → Outcome", "Other → Outcome"]);
+		assert.match(content, /Another argument for Outcome has premises outside the selection/);
+		assert.doesNotMatch(content, /Extra route/);
+	});
+
+	it("checks the previewed relationships, including omitted premises, without rejecting unrelated edits", async () => {
+		const a = seed("n_prev_a", "Alpha");
+		const b = seed("n_prev_b", "Beta");
+		const c = seed("n_prev_c", "Gamma");
+		const preview = async () => {
+			const snapshot = await (await readMap()).json();
+			return previewGraphPicks([a.id, b.id], snapshot.propositions, snapshot.chains).picks;
+		};
+		const original = await preview();
+		seed("n_unrelated", "Unrelated");
+		const first = await markerFor(original);
+		assert.deepEqual(first.propositions, [a, b], "preview metadata never rides the saved card");
+		const count = chatStore.listChats().length;
+		assertChain("arg_ab", [a.id], b.id);
+		assert.equal((await startWith(original)).status, 409);
+		const beforeExternal = await preview();
+		assertChain("arg_cb", [c.id], b.id);
+		assert.equal((await startWith(beforeExternal)).status, 409);
+		assert.equal(chatStore.listChats().length, count);
+		assert.deepEqual((await markerFor(await preview())).chains, ["Alpha → Beta"]);
 	});
 
 	it("requires a fresh selection if a picked node disappears or changes before sending", async () => {

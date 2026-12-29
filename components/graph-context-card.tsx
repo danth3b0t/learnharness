@@ -19,11 +19,12 @@ import { graphContextLabels } from "@/src/core";
 export interface GraphContextData {
 	propositions: { id: string; name: string; statement: string }[];
 	chains: string[];
+	notes?: string[];
 }
 
 export function GraphContextCard({ data }: { data: GraphContextData }) {
 	const [open, setOpen] = useState(false);
-	const { propositions = [], chains = [] } = data ?? {};
+	const { propositions = [], chains = [], notes = [] } = data ?? {};
 	const labels = graphContextLabels(propositions);
 	const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 	return (
@@ -58,6 +59,7 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 							))}
 						</div>
 					)}
+					{notes.map((note, i) => <p key={i} className="text-muted-foreground">{note}</p>)}
 				</div>
 			)}
 		</div>
