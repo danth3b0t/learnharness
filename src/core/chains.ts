@@ -53,11 +53,6 @@ export function chainsForSelection(
 	return included.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-/** A chain as one world-facing line — the propositions' NAMES joined
- *  by the derivation arrow: "Premise one, Premise two → Conclusion"; a
- *  singleton shows its "(no premises)" marker. Pure + browser-safe.
- *  Unknown ids fall back to the raw id (honest, never guessed).
- *  Premises sort by id — the same determinism law as chainsForSelection. */
 /** Resolve ONE target string to a canonical proposition id (owner round
  *  9, 2026-10-05 — the mastery-trace contract): id first (exact), then
  *  name (case-insensitive, trimmed — names are presentational handles,
@@ -81,6 +76,19 @@ export function resolveTargetId(
 	return null;
 }
 
+/** A short name is not a unique identifier. Disambiguate collisions in
+ *  both the card and the reasoning lines, keeping ordinary names legible. */
+export function graphContextLabels(nodes: ReadonlyArray<Pick<GraphNode, "id" | "name">>) {
+	const counts = new Map<string, number>();
+	const key = (name: string) => name.trim().toLowerCase();
+	for (const { name } of nodes) counts.set(key(name), (counts.get(key(name)) ?? 0) + 1);
+	return Object.fromEntries(nodes.map(({ id, name }) => [
+		id, { name: counts.get(key(name)) === 1 ? name : `[${id}] ${name}` },
+	]));
+}
+
+/** Format the selected premises and conclusion using the same labels
+ *  as the propositions. Fall back to the id for an unknown name. */
 export function formatChainLine(
 	chain: Pick<ReasoningChain, "premises" | "conclusion">,
 	propositions: Readonly<Record<string, { name: string }>>,

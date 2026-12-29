@@ -29,6 +29,7 @@ const { toLlmMessages } = await import("../src/core/native-messages.ts");
 import type { LhMessage } from "../src/core/native-messages.ts";
 const { projectView } = await import("../src/core/view.ts");
 const { POST } = await import("../app/api/chats/route.ts");
+const { GET: readMap } = await import("../app/api/graph/route.ts");
 const { initialPromptOwed } = await import("../components/chat.tsx");
 const { chatStore } = await import("../src/store/chats.ts");
 const { graphStore } = await import("../src/store/graph.ts");
@@ -41,6 +42,35 @@ const PICKS = [
 	{ id: "n_a", name: "Modus ponens", statement: "If P implies Q and P holds, Q holds." },
 	{ id: "n_b", name: "Soundness", statement: "A valid argument from true premises has a true conclusion." },
 ];
+
+const createdAt = "2026-12-29T00:00:00.000Z";
+function seed(id: string, name: string, statement = name, source = "src_test") {
+	const pick = { id, name, statement };
+	graphStore.appendNode({ ...pick, aliases: [], createdAt, provenance: [{ chatId: source, messageId: "" }] });
+	return pick;
+}
+
+function assertChain(id: string, premises: string[], conclusion: string, source = "src_test") {
+	graphStore.appendChain({ id, premises, conclusion, createdAt, provenance: [{ chatId: source, messageId: "" }] });
+}
+
+function startWith(propositions: unknown, kind = "practice") {
+	return POST(new Request("http://test/api/chats", {
+		method: "POST",
+		body: JSON.stringify({ title: "Graph review", kind, graphContext: { propositions } }),
+	}));
+}
+
+async function markerFor(picks: typeof PICKS, kind?: string) {
+	const response = await startWith(picks, kind);
+	assert.equal(response.status, 200);
+	const { id } = await response.json();
+	const marker = chatStore.getChat(id)!.messages[0]!;
+	const [wire] = toLlmMessages([marker]);
+	const content = (wire!.content as { text: string }[])[0]!.text;
+	const details = (marker as ReturnType<typeof newGraphContextMessage>).details as { propositions: typeof PICKS; chains: string[] };
+	return { ...details, content };
+}
 
 // ── the pure marker ─────────────────────────────────────────────────────────
 
@@ -106,6 +136,56 @@ describe("initialPromptOwed", () => {
 // ── the route (picks ride the creation) ─────────────────────────────────────
 
 describe("POST /api/chats — graphContext becomes message[0]", () => {
+	it("shows one IPv4 argument from three sources in the map, saved card and provider input", async () => {
+		const picks = [
+			seed("n_dst", "Remote subnet"), seed("n_route", "Route via gateway"), seed("n_frame", "Gateway MAC"),
+		];
+		assertChain("arg_hop", ["n_dst", "n_route"], "n_frame");
+		for (const source of ["src_notes", "src_review"]) {
+			for (const p of picks) seed(p.id, "Alias " + p.name, "Reworded statement", source);
+			assertChain("arg_hop", ["n_route", "n_dst"], "n_frame", source);
+		}
+		// A longer argument also exists. The map simplifies it without losing it.
+		const extra = seed("n_extra", "Additional fact");
+		assertChain("arg_long", ["n_route", "n_dst", "n_extra"], "n_frame");
+		const snapshot = await (await readMap()).json();
+		const displayed = snapshot.chains.filter((c: { conclusion: string }) => c.conclusion === "n_frame");
+		assert.equal(displayed.length, 1);
+		assert.equal(displayed[0].provenance.length, 3);
+		for (const kind of ["practice", "teach"]) {
+			const marker = await markerFor([...picks, extra], kind);
+			assert.deepEqual(marker.propositions, [...picks, extra]);
+			assert.deepEqual(marker.chains.filter((c) => c.includes("→")), ["Remote subnet, Route via gateway → Gateway MAC"]);
+			assert.equal(marker.content.match(/→ Gateway MAC/g)?.length, 1);
+			assert.doesNotMatch(marker.content, /Alias|Reworded/);
+		}
+	});
+
+	it("keeps independent arguments with identical labels distinct by node id", async () => {
+		const left = seed("n_l", "Address", "Link layer");
+		const right = seed("n_r", "Address", "Network layer");
+		const result = seed("n_result", "Result");
+		assertChain("arg_left", [left.id], result.id);
+		assertChain("arg_right", [right.id], result.id);
+		const { chains, content } = await markerFor([left, right, result]);
+		assert.equal(new Set(chains).size, 2);
+		for (const id of ["n_l", "n_r"]) {
+			const line = chains.find((line) => line.includes(id));
+			assert.ok(line && content.includes(line));
+		}
+	});
+
+	it("requires a fresh selection if a picked node disappears or changes before sending", async () => {
+		const pick = seed("n_current", "Current label");
+		const before = chatStore.listChats().length;
+		for (const stale of [{ ...pick, id: "n_missing" }, { ...pick, name: "Old" }, { ...pick, statement: "Old" }]) {
+			const response = await startWith([stale]);
+			assert.equal(response.status, 409);
+			assert.equal((await response.json()).code, "graph-selection-stale");
+		}
+		assert.equal(chatStore.listChats().length, before, "no empty chats created");
+	});
+
 	it("writes the marker before any user message; chains derive from the live graph", async () => {
 		// Seed the map: two picked nodes joined by one chain.
 		const node = (id: string, name: string, statement: string) => ({
