@@ -310,6 +310,16 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		if (bucket === undefined) premisesOf.set(line.conclusion, [line.premises]);
 		else bucket.push(line.premises);
 	}
+	const ancestryOf = (premises: string[]): Set<string> => {
+		const covered = new Set(premises);
+		// Set iteration visits each new ancestor once, even on a cycle.
+		for (const id of covered) {
+			for (const inputs of premisesOf.get(id) ?? []) {
+				for (const input of inputs) covered.add(input);
+			}
+		}
+		return covered;
+	};
 
 	// Per conclusion: greedy in (premiseCount, createdAt, key).
 	const byConclusion = new Map<
@@ -373,32 +383,32 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 				a.createdAt.localeCompare(b.createdAt) ||
 				a.key.localeCompare(b.key),
 		);
-		// Traverse iteratively and cache once per ranked argument, only
-		// while comparing this conclusion. A Set visits new entries once,
-		// even on a cycle or a path deeper than the JS call stack.
-		const ancestry = new Map<string, Set<string>>();
-		const rankedKeepers: typeof candidates = [];
-		for (const candidate of candidates) {
-			const candidateSet = new Set(candidate.premises);
-			const alternative = rankedKeepers.find((k) => {
-				// The original ranking: strict subset, then ancestry-cover.
-				if (k.premises.every((p) => candidateSet.has(p))) return true;
-				let covered = ancestry.get(k.key);
-				if (!covered) {
-					covered = new Set(k.premises);
-					for (const id of covered) {
-						for (const premises of premisesOf.get(id) ?? []) {
-							for (const premise of premises) covered.add(premise);
-						}
-					}
-					ancestry.set(k.key, covered);
+		// Each ranked argument nominates itself for later rows that still
+		// need an alternative. This preserves first-match order while keeping
+		// only one ancestry set live, even when many routes share a deep tail.
+		const alternatives = new Array<string[] | undefined>(candidates.length);
+		const premiseSets = candidates.map((c) => new Set(c.premises));
+		const allSingle = candidates[0]!.premises.length === 1 && candidates.at(-1)!.premises.length === 1;
+		for (let i = 0; i < candidates.length; i++) {
+			const candidate = candidates[i]!;
+			const alternative = alternatives[i];
+			if (alternative) {
+				// Prove in rank order. A rescued row cannot displace later rows.
+				if (derivesPremises(premiseSets[i]!, alternative, conclusion)) droppedKeys.add(candidate.key);
+				continue;
+			}
+			// Distinct single-premise keys can only cover one another by ancestry.
+			if (allSingle && !premisesOf.has(candidate.premises[0]!)) continue;
+			let covered: Set<string> | undefined;
+			for (let j = i + 1; j < candidates.length; j++) {
+				if (alternatives[j]) continue;
+				if (candidate.premises.every((p) => premiseSets[j]!.has(p))) {
+					alternatives[j] = candidate.premises;
+					continue;
 				}
-				return candidate.premises.every((p) => covered.has(p));
-			});
-			// Keep the original ranking independent of the proof: rescuing a
-			// row must not let it displace other rows the old pass would keep.
-			if (alternative === undefined) rankedKeepers.push(candidate);
-			else if (derivesPremises(candidateSet, alternative.premises, conclusion)) droppedKeys.add(candidate.key);
+				covered ??= ancestryOf(candidate.premises);
+				if (candidates[j]!.premises.every((p) => covered!.has(p))) alternatives[j] = candidate.premises;
+			}
 		}
 	}
 	if (droppedKeys.size === 0) return lines;

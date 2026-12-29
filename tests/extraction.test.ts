@@ -2582,6 +2582,18 @@ describe("chain simplification for the displayed graph", () => {
 		assert.equal(kept.at(-1), final);
 	});
 
+	it("keeps independent routes through a shared ancestor and hides only the shortcut", () => {
+		const at = "2026-09-30T00:00:00.000Z";
+		const sources = Array.from({ length: 500 }, (_, i) => chain("source_" + i, ["root_" + i], "shared", at));
+		const branches = Array.from({ length: 300 }, (_, i) => [
+			chain("branch_" + i, ["shared"], "step_" + i, at),
+			chain("finish_" + i, ["step_" + i], "end", at),
+		]).flat();
+		const shortcut = chain("shortcut", ["root_1"], "end", "2026-09-30T00:01:00.000Z");
+		const routes = [...sources, ...branches];
+		assert.deepEqual(simplifyChains([shortcut, ...routes]), routes);
+	});
+
 	it("restores the original argument when a shorter explanation's source is purged", () => {
 		const deps = { chatStore, ...memoryLedgers() };
 		const foldedAt = "2026-09-30T00:00:00.000Z";
