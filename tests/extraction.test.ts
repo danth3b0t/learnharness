@@ -61,7 +61,8 @@ import {
 	EXTRACTOR_INSTRUCTIONS,
 	NOTES_EXTRACTOR_INSTRUCTIONS,
 } from "../src/agent/subagents/extraction.ts";
-import { getGraph, mergeFindings, simplifyChains, type GraphLedgers } from "../src/core/graph.ts";
+import { getGraph, graphSnapshot, mergeFindings, simplifyChains, type GraphLedgers } from "../src/core/graph.ts";
+import { deleteChatTraces } from "../src/core/graph-deletion.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -2425,7 +2426,7 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 	});
 });
 
-describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 evening)", () => {
+describe("chain simplification for the displayed graph", () => {
 	const chain = (id: string, premises: string[], conclusion: string, createdAt: string): GraphChain => ({
 		id,
 		premises,
@@ -2558,7 +2559,35 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		assert.deepEqual(coverage.read(), [first, second]);
 	});
 
-	it("the merge applies it live: a redundant arrival is skipped silently, stats count appends and drops", async () => {
+	it("restores the original argument when a shorter explanation's source is purged", () => {
+		const deps = { chatStore, ...memoryLedgers() };
+		const foldedAt = "2026-09-30T00:00:00.000Z";
+		const props = ["a", "b", "c"].map((id) => ({ id, name: id, statement: id, aliases: [] }));
+		mergeFindings("src_original", {
+			propositions: props, chains: [{ premises: ["a", "b"], conclusion: "c" }],
+		}, { links: [] }, deps, { foldedAt });
+		const original = graphSnapshot(deps);
+		const [a, , c] = original.propositions;
+		const shorter = {
+			propositions: [props[0]!, props[2]!], chains: [{ premises: ["a"], conclusion: "c" }],
+		};
+		const verdicts = { links: [{ id: "a", linkTo: a!.id }, { id: "c", linkTo: c!.id }] };
+		for (const source of ["src_short", "src_repeat"]) {
+			mergeFindings(source, shorter, verdicts, deps, { foldedAt });
+		}
+		const visible = graphSnapshot(deps);
+		assert.deepEqual(visible.chains.map((c) => c.premises), [[a!.id]]);
+		assert.deepEqual(visible.chains[0]!.provenance.map((p) => p.chatId), ["src_short", "src_repeat"]);
+		assert.equal(getGraph(deps.graphStore).chains.length, 2, "both distinct arguments are still stored");
+		assert.equal(deps.graphStore.readChains().length, 3, "all three sources retained");
+		deleteChatTraces(deps, "src_short", "purge");
+		assert.deepEqual(graphSnapshot(deps).chains[0]!.premises, [a!.id]);
+		deleteChatTraces(deps, "src_repeat", "purge");
+		assert.deepEqual(graphSnapshot(deps).chains, original.chains, "original id, premises and source");
+		assert.deepEqual(graphSnapshot(deps).edges, original.edges, "including the two-premise implication node");
+	});
+
+	it("keeps a redundant arrival on disk but hides it in the displayed graph", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
 		// Seed [A,B]⇒X and [X,C]⇒Y as an earlier source's chains.
@@ -2595,9 +2624,10 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		});
 		const stats = await pipeline.runExtraction(chatId);
 		assert.equal(stats.chains, 1, "the append happened (stats count activity)");
-		assert.equal(stats.droppedChains, 1, "the simplification pass then removed it (maintenance)");
-		const stored = ledgers.graphStore.readChains();
-		assert.equal(stored.length, 2, "the ledger is back to the two lean chains");
+		assert.equal(stats.droppedChains, undefined);
+		assert.equal(ledgers.graphStore.readChains().length, 3);
+		assert.equal(graphSnapshot({ chatStore, ...ledgers }).chains.length, 2);
+		assert.equal(ledgers.graphStore.readChains().length, 3, "reading the map is non-destructive");
 	});
 });
 

@@ -22,9 +22,8 @@
  *                      solely through identified equivalences). Never sees
  *                      the source; never drops; never sees chains — its
  *                      input is the fresh propositions only.
- *   merger (HERE)    → mergeFindings(): deterministic ledger appends
- *                      + the chain-simplification maintenance pass
- *                      (2026-09-30 evening — simplifyChains below).
+ *   merger (HERE)    → mergeFindings(): deterministic ledger appends.
+ *                      Only the visible graph simplifies arguments.
  *
  * The merger is deliberately the ONLY stage that touches the ledgers, and it
  * is pure code: the LLM supplies exactly the judgment calls (what the
@@ -267,18 +266,6 @@ export function mergeFindings(
 	};
 	for (const chain of findings.chains) emitChain(chain); // the extractor's chains — the one chain source (digest-aware, owner 2026-09-30)
 
-	// 2b. Simplification over the whole ledger, inside the serialized audit
-	//     section. Only drop a key if the ranked alternative works with the
-	//     premises and chains still available. Dropped keys take every
-	//     provenance line with them (the rewrite is atomic); chain counts
-	//     above count appends only.
-	const allChains = ledgers.readChains();
-	const keptChains = simplifyChains(allChains);
-	if (keptChains.length !== allChains.length) {
-		ledgers.rewriteLedgers({ chains: keptChains });
-		stats.droppedChains = allChains.length - keptChains.length;
-	}
-
 	// 3. Checkpoint — THE COVERAGE DISCIPLINE (vision-extraction-coverage.md):
 	//    only now, after every append succeeded, is the batch covered. The
 	//    chat path appends one CoverageEntry per message (per-batch atomic —
@@ -295,9 +282,8 @@ export function mergeFindings(
 
 /** The deterministic chain-simplification pass (owner, 2026-09-30
  *  evening): drops a candidate only if its premises can derive the
- *  premises of its ranked alternative for the same conclusion. Pure
- *  over the input list; the caller owns the ledger rewrite. Exported for
- *  tests.
+ *  premises of its ranked alternative for the same conclusion. The result
+ *  is a view. Never write it back over the source assertions.
  *
  *  Same (premises, conclusion) lines are ONE logical chain (read-time
  *  merge semantics) — a key is kept or dropped as a whole, every
@@ -484,6 +470,14 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 	return { nodes: [...byId.values()], chains };
 }
 
+/** One projection for the map, layout and lesson picker. Keep extraction
+ *  and deletion on the full history. A shorter argument can come from
+ *  another source, and purging that source must reveal the original. */
+export function getVisibleGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
+	const { nodes, chains } = getGraph(graphStore);
+	return { nodes, chains: simplifyChains(chains) };
+}
+
 /** The DERIVED view — what the canvas renders. A SINGLE-premise chain
  *  collapses to ONE direct arrow premise → conclusion (no imp node:
  *  a chain is always N-in/1-out, so one premise is the degenerate
@@ -551,11 +545,8 @@ export function deriveView(graph: DerivedGraph): {
 
 /** Everything the home graph view needs, in one fetch (shape: contracts). */
 export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<string, string>> = {}): GraphSnapshot {
-	const graph = getGraph(deps.graphStore);
-	// The canvas-facing lossy image: propositions + derived implication
-	// nodes, untyped arrows. `chains` (the stored truth) ride along for
-	// the chain table — it reads the truth, never the derived fan-out,
-	// never the derived fan-out.
+	const graph = getVisibleGraph(deps.graphStore);
+	// Both the chain table and the canvas use the same visible arguments.
 	const view = deriveView(graph);
 	const nodes = view.nodes;
 
