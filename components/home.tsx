@@ -364,6 +364,7 @@ export function Home({
 						picker={onGraph && (practiceProps.length > 0 || practiceShaped) && (
 							<NodePickerControl
 								count={practiceProps.length}
+								disabled={busy}
 								onOpen={() => setChainSelectOpen(true)}
 								onClear={() => applyPicks([])}
 							/>

@@ -427,13 +427,31 @@ try {
 			fs.writeFileSync(path.join(graph, "chains.jsonl"), JSON.stringify({
 				id: "arg_new", premises: ["n_1"], conclusion: "n_2", createdAt, provenance: nodes[1].provenance,
 			}) + "\n");
+			// Hold the stale response to exercise the pending-creation controls.
+			await page.evaluate(() => {
+				const fetch = window.fetch;
+				window.fetch = async (input, init) => {
+					const response = await fetch(input, init);
+					if (input === "/api/chats" && init?.method === "POST" && response.status === 409) {
+						await new Promise(release => { window.releaseSelectionConflict = release; });
+					}
+					return response;
+				};
+			});
 			const refusal = page.waitForResponse(res => new URL(res.url()).pathname === "/api/chats" && res.status() === 409);
 			await submit();
 			await refusal;
+			await page.waitForFunction(() => window.releaseSelectionConflict);
+			for (const control of ["practice-props-chip", "practice-props-clear"]) {
+				assert.ok(await page.$eval(`[data-testid="${control}"]`, button => button.disabled));
+			}
+			await page.evaluate(() => window.releaseSelectionConflict());
 			await page.waitForFunction(() => document.body.innerText.includes("Reopen the picker"));
 			await assertDraft(draft);
 			await clickTest("practice-props-chip");
 			await page.waitForSelector('[data-testid="graph-pick-review"]');
+			assert.match(await page.$eval('[data-testid="graph-pick-review"]', node => node.textContent), /Node 2/);
+			assert.doesNotMatch(await page.$eval('[data-testid="graph-pick-review"]', node => node.textContent), /Removed from the graph/);
 			await clickTest("graph-pick-update");
 			await clickTest("chain-practice-done");
 			checks.push("a changed argument requires explicit review and leaves the draft intact");

@@ -99,8 +99,10 @@ export function MinimalHome({
 
 	const readState = useCallback(() => {
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then(setSnapshot)
+			.then((res) => res.ok ? res.json() as Promise<GraphSnapshot> : null)
+			.then((next) => {
+				if (Array.isArray(next?.propositions) && Array.isArray(next?.chains)) setSnapshot(next);
+			})
 			.catch(() => {});
 		fetch("/api/graph/costs")
 			.then((res) => res.json() as Promise<GraphCostSummary>)

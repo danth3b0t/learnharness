@@ -218,7 +218,7 @@ export function DraftShell({
 							<div className={DOCK}>
 								<ComposerActions
 									picker={(picks.length > 0 || graphPicks) && (
-										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
+										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} disabled={busy} />
 									)}
 									setup={setupCta}
 								/>
@@ -325,18 +325,24 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const openPicker = () => {
+		if (startingRef.current) return;
 		if (snapshot) {
 			setPickerOpen(true);
 			return;
 		}
 		void fetch("/api/graph")
-			.then((r) => r.json() as Promise<GraphSnapshot>)
+			.then((r) => {
+				if (!r.ok) throw new Error("Graph unavailable");
+				return r.json() as Promise<GraphSnapshot>;
+			})
 			.then((snap) => {
+				if (startingRef.current) return;
+				if (!Array.isArray(snap?.propositions) || !Array.isArray(snap?.chains)) throw new Error("Graph unavailable");
 				setSnapshot(snap);
 				setPickerOpen(true);
 			})
 			.catch(() => {
-				/* an unreachable graph leaves the draft usable — pickless */
+				if (!startingRef.current) setStartError("Couldn’t load the graph. Your draft is still here. Reopen the picker to retry.");
 			});
 	};
 
@@ -388,7 +394,10 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 				startingRef.current = null;
 				setBusy(false);
 				if (start.signal.aborted) return;
-				if (error instanceof GraphSelectionError) setSnapshot(null);
+				if (error instanceof GraphSelectionError) {
+					setPickerOpen(false);
+					setSnapshot(null);
+				}
 				setStartError(error instanceof GraphSelectionError ? error.message : OPENING_PROMPT_FAILURE);
 			});
 	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks]);
@@ -413,7 +422,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 					// container, the same confinement the graph view gives it;
 					// never over the sidebar or the traffic lights.
 					<ChainTableOverlay
-						open={pickerOpen}
+						open={pickerOpen && !!snapshot && !busy}
 						nodes={snapshot?.propositions ?? []}
 						chains={snapshot?.chains ?? []}
 						sessions={snapshot?.sessions ?? {}}

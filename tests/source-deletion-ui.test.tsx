@@ -168,7 +168,7 @@ it("a deleted session pick must be acknowledged before editing, while surviving 
 	assert.match(warning, /Removed from the graph — Removed/);
 	assert.match(warning, /Changed text or reasoning — Updated/);
 	assert.equal(document.querySelector('[data-testid="cluster-checkbox-a"]'), null);
-	assert.deepEqual(changes, []);
+	assert.equal(changes.length, 0);
 	await click("graph-pick-update");
 	assert.deepEqual(changes[0]?.map((n) => n.id), ["Updated", "Kept"]);
 	assert.equal(changes[0]?.[0]?.statement, "Revised");

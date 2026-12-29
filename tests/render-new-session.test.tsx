@@ -139,6 +139,13 @@ describe("DraftShell — the sessionless surface", () => {
 		assert.equal(readOpeningPrompt("session"), "Keep this draft");
 	});
 
+	it("locks the picker and Clear while a session creation is pending", () => {
+		const html = renderToStaticMarkup(<DraftShell busy mode="practice" text="Keep this draft"
+			picks={[{ id: "n_1", name: "One", statement: "Statement" }]} onChange={() => {}} onSend={() => {}} />);
+		assert.match(html, /data-testid="practice-props-chip"[^>]* disabled=""/);
+		assert.match(html, /data-testid="practice-props-clear"[^>]* disabled=""/);
+	});
+
 	it("storage failure leaves the full draft editable beside the approved error", () => {
 		const html = renderToStaticMarkup(<DraftShell busy={false} text="keep all my text" onChange={() => {}} onSend={() => {}} startError />);
 		assert.ok(html.includes('role="alert"'));
