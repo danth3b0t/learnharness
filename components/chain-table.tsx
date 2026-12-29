@@ -65,7 +65,7 @@ import {
 	ListTreeIcon,
 	SearchIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, graphSelection, graphSelectionOverflow, sourceFileLabel } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
@@ -303,8 +303,9 @@ export function ChainTableBody({
 	// The derived shape under the floating bar (the agents' ACTUAL input).
 	const derived = useMemo(() => {
 		const selectedNodes = [...selection].map((id) => byId.get(id)).filter((n): n is GraphNode => n !== undefined);
-		return chainsForSelection(selectedNodes, storedChains);
+		return graphSelection(selectedNodes, storedChains);
 	}, [selection, byId, storedChains]);
+	const overflow = selectMode && graphSelectionOverflow(selection.size);
 
 	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
 	const nameOf = (id: string) => byId.get(id)?.name ?? id;
@@ -585,11 +586,13 @@ export function ChainTableBody({
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center pb-4">
 					<div
 						data-testid="chain-selection-bar"
-						className="pointer-events-auto flex items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
+						className="pointer-events-auto mx-2 flex min-w-0 items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
 					>
 						<span data-testid="chain-selected-summary" className="text-xs font-medium">
-							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.length} {derived.length === 1 ? "chain" : "chains"}</>
+							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.chains.length} {derived.chains.length === 1 ? "chain" : "chains"}</>
 								: <>{selectedSources.size} {selectedSources.size === 1 ? "source" : "sources"}{fullySelectedFolders.size > 0 && ` · ${fullySelectedFolders.size} ${fullySelectedFolders.size === 1 ? "folder" : "folders"}`}</>}
+							{overflow ? <span role="alert" className="block text-destructive">{overflow}</span>
+								: selectMode && derived.outside.size > 0 && <span role="status" className="block text-muted-foreground">Some premises outside selection</span>}
 						</span>
 						<button
 							type="button"
@@ -603,9 +606,10 @@ export function ChainTableBody({
 							<button
 								type="button"
 								data-testid="chain-practice-done"
+								disabled={!!overflow}
 								onClick={onSelect}
 								aria-label={`Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
-								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
+								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
 							>
 								Done
 							</button>

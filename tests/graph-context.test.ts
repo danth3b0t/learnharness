@@ -220,8 +220,56 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 		assert.ok(m.content.includes("- Modus ponens → Soundness"));
 	});
 
-	it("no picks (or malformed) → no marker, an empty record as before", async () => {
-		for (const body of [{ title: "t" }, { title: "t", graphContext: { propositions: "junk" } }]) {
+	it("allows all 64 nodes, rejects 65 before creation and never drops the last premise", async () => {
+		const picks = Array.from({ length: 65 }, (_, i) => seed("n_bulk" + i, "Node " + i));
+		assertChain("arg_bulk", [picks[64]!.id], picks[0]!.id);
+		const before = chatStore.listChats().length;
+		for (const kind of ["practice", "teach", "lang:drill"]) {
+			const response = await startWith(picks, kind);
+			assert.equal(response.status, 400);
+			const body = await response.json();
+			assert.equal(body.code, "graph-selection-too-large");
+			assert.match(body.error, /64/);
+		}
+		assert.equal(chatStore.listChats().length, before);
+		const adjusted = picks.filter((_, i) => i !== 1);
+		const marker = await markerFor(adjusted);
+		assert.deepEqual(marker.propositions, adjusted);
+		assert.ok(marker.chains.includes("Node 64 → Node 0"));
+	});
+
+	it("marks omitted premises for standalone and connected nodes without giving away unselected content", async () => {
+		const a = seed("n_part_a", "First");
+		const b = seed("n_part_b", "Hidden", "Unselected statement");
+		const c = seed("n_part_c", "Middle");
+		const d = seed("n_part_d", "Last");
+		assertChain("arg_partial", [a.id, b.id], c.id);
+		assertChain("arg_next", [c.id], d.id);
+		for (const picks of [[a, c], [a, c, d]]) {
+			const { content, chains } = await markerFor(picks);
+			assert.match(content, /Middle \(premises outside selection\)/);
+			assert.doesNotMatch(content, /Hidden|Unselected statement|n_part_b|First → Middle|Middle \(no premises\)/);
+			assert.ok(chains.includes("First (no premises)"));
+			assert.ok(chains.some((c) => c.includes("Middle (premises outside selection)")));
+		}
+		const complete = await markerFor([a, b, c, d]);
+		assert.doesNotMatch(complete.content, /outside selection/);
+		assert.ok(complete.chains.includes("First, Hidden → Middle"));
+	});
+
+	it("rejects malformed or repeated selections as a whole, before saving a chat", async () => {
+		const a = seed("n_check", "Check");
+		const before = chatStore.listChats().length;
+		for (const raw of ["junk", null, [a, 42], [a, { id: a.id }], [a, a], [{ ...a, id: "" }]]) {
+			const response = await startWith(raw);
+			assert.equal(response.status, 400);
+			assert.equal((await response.json()).code, "graph-selection-invalid");
+		}
+		assert.equal(chatStore.listChats().length, before);
+	});
+
+	it("no picks → no marker, an empty record as before", async () => {
+		for (const body of [{ title: "t" }, { title: "t", graphContext: { propositions: [] } }]) {
 			const res = await POST(new Request("http://test/api/chats", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },

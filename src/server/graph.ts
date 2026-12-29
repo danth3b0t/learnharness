@@ -4,7 +4,7 @@ import type { GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { getVisibleGraph, graphSnapshot } from "../core/graph.ts";
-import { chainsForSelection, formatChainLine, graphContextLabels } from "../core/chains.ts";
+import { formatChainLine, graphContextLabels, graphSelection } from "../core/chains.ts";
 import { newGraphContextMessage, type GraphContextPick } from "../core/native-messages.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import {
@@ -40,7 +40,8 @@ export function sessionGraphContext(picks: readonly GraphContextPick[]) {
 		selected.push({ id: node.id, name: node.name, statement: node.statement });
 	}
 	const labels = graphContextLabels(selected);
-	const lines = chainsForSelection(selected, graph.chains).map((chain) => formatChainLine(chain, labels));
+	const { chains, outside } = graphSelection(selected, graph.chains);
+	const lines = chains.map((chain) => formatChainLine(chain, labels, outside));
 	return newGraphContextMessage(selected, lines);
 }
 

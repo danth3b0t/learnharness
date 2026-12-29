@@ -1,4 +1,4 @@
-import { isPluginSessionKindId, type ChatListItem, type GraphContextPick } from "@/src/core";
+import { graphSelectionOverflow, isPluginSessionKindId, type ChatListItem, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createBoundPluginSession, createChat, isTurnRunning, listChats, readSettingsRecord, sessionGraphContext, stores, titleFromPrompt } from "@/src/server";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -21,19 +21,14 @@ export async function POST(req: Request) {
 	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown } | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	// Validate the graph before creating any native or plugin session.
-	const rawPicks = (body.graphContext as { propositions?: unknown } | undefined)?.propositions;
-	const picks: GraphContextPick[] = Array.isArray(rawPicks)
-		? rawPicks
-				.filter(
-						(p): p is GraphContextPick =>
-							typeof p === "object" &&
-							p !== null &&
-							typeof (p as GraphContextPick).id === "string" &&
-							typeof (p as GraphContextPick).name === "string" &&
-							typeof (p as GraphContextPick).statement === "string",
-					)
-					.slice(0, 64)
-			: [];
+	const picks = body.graphContext === undefined ? [] : (body.graphContext as { propositions?: unknown } | null)?.propositions;
+	const invalid = () => Response.json({ code: "graph-selection-invalid", error: "Select distinct nodes from the graph." }, { status: 400 });
+	if (!Array.isArray(picks)) return invalid();
+	const overflow = graphSelectionOverflow(picks.length);
+	if (overflow) return Response.json({ code: "graph-selection-too-large", error: overflow }, { status: 400 });
+	if (!picks.every((p): p is GraphContextPick => p !== null && typeof p === "object" &&
+		typeof p.id === "string" && p.id.length > 0 && typeof p.name === "string" && typeof p.statement === "string")) return invalid();
+	if (new Set(picks.map((p) => p.id)).size !== picks.length) return invalid();
 	const context = picks.length > 0 ? sessionGraphContext(picks) : undefined;
 	if (context === null) {
 		return Response.json({ code: "graph-selection-stale", error: "The selected nodes changed. Pick them again." }, { status: 409 });

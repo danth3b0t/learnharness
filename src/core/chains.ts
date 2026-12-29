@@ -1,6 +1,14 @@
 import type { GraphNode } from "./contracts/graph.ts";
 import { stripModelValueDebris } from "./value-debris.ts";
 
+/** Shared by the picker, both composers, and the session creation route. */
+export const MAX_GRAPH_PICKS = 64;
+
+export function graphSelectionOverflow(count: number): string | undefined {
+	const extra = count - MAX_GRAPH_PICKS;
+	if (extra > 0) return `Remove ${extra} ${extra === 1 ? "node" : "nodes"} to fit the limit of ${MAX_GRAPH_PICKS}.`;
+}
+
 /**
  * Selection-facing chain views — pure + browser-safe (the shell's chain
  * table consumes these; the barrel exports them). Born in the practice
@@ -8,18 +16,15 @@ import { stripModelValueDebris } from "./value-debris.ts";
  * practice module was replaced by practice sessions (2026-10-04).
  */
 
-/** One reasoning chain — a selection-facing VIEW of stored follows-edges:
- *  all edges into one conclusion, as premises → that conclusion. Singleton
- *  chains (premises: []) carry edge-less nodes. */
+/** A complete selected argument, or a singleton for a node that takes
+ *  part in no complete argument within this selection. */
 export interface ReasoningChain {
-	/** The chain's identity — the CONCLUSION node's id (chains group by
-	 *  conclusion, so the two are one). */
+	/** Argument id, or the proposition id for a singleton. */
 	id: string;
 	/** Premise node ids — every follows-edge source into the conclusion,
 	 *  sorted. Empty = a singleton chain (an edge-less node). */
 	premises: string[];
-	/** The conclusion node id (=== id; mirrored so renderings read
-	 *  "premises → conclusion" without indirection). */
+	/** The conclusion node id. */
 	conclusion: string;
 }
 
@@ -32,15 +37,25 @@ export interface ReasoningChain {
  *  arguments for one conclusion stay distinct. Deterministic: chains
  *  sorted by id, premises sorted. */
 export function chainsForSelection(
-	nodes: ReadonlyArray<Pick<{ id: string }, "id">>,
-	chains: ReadonlyArray<Pick<{ id: string; premises: string[]; conclusion: string }, "id" | "premises" | "conclusion">>,
+	nodes: ReadonlyArray<{ id: string }>,
+	chains: readonly ReasoningChain[],
 ): ReasoningChain[] {
+	return graphSelection(nodes, chains).chains;
+}
+
+/** A missing co-premise excludes the whole argument. Track its conclusion
+ *  even when that node also participates in a different, complete chain. */
+export function graphSelection(nodes: ReadonlyArray<{ id: string }>, chains: readonly ReasoningChain[]) {
 	const selected = new Set(nodes.map((n) => n.id));
 	const chained = new Set<string>();
+	const outside = new Set<string>();
 	const included: ReasoningChain[] = [];
 	for (const chain of chains) {
 		if (!selected.has(chain.conclusion)) continue;
-		if (!chain.premises.every((premise) => selected.has(premise))) continue;
+		if (!chain.premises.every((premise) => selected.has(premise))) {
+			outside.add(chain.conclusion);
+			continue;
+		}
 		included.push({ id: chain.id, premises: [...chain.premises].sort(), conclusion: chain.conclusion });
 		chained.add(chain.conclusion);
 		for (const premise of chain.premises) chained.add(premise);
@@ -50,7 +65,8 @@ export function chainsForSelection(
 			included.push({ id: node.id, premises: [], conclusion: node.id });
 		}
 	}
-	return included.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+	included.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+	return { chains: included, outside };
 }
 
 /** Resolve ONE target string to a canonical proposition id (owner round
@@ -92,10 +108,14 @@ export function graphContextLabels(nodes: ReadonlyArray<Pick<GraphNode, "id" | "
 export function formatChainLine(
 	chain: Pick<ReasoningChain, "premises" | "conclusion">,
 	propositions: Readonly<Record<string, { name: string }>>,
+	outside?: ReadonlySet<string>,
 ): string {
-	const nameOf = (id: string) => propositions[id]?.name ?? id;
+	const nameOf = (id: string) => {
+		const name = propositions[id]?.name ?? id;
+		return outside?.has(id) ? `${name} (premises outside selection)` : name;
+	};
 	const premises = [...chain.premises].sort().map(nameOf).join(", ");
-	return premises !== ""
-		? `${premises} → ${nameOf(chain.conclusion)}`
-		: `${nameOf(chain.conclusion)} (no premises)`;
+	const conclusion = nameOf(chain.conclusion);
+	if (chain.premises.length > 0) return `${premises} → ${conclusion}`;
+	return outside?.has(chain.conclusion) ? conclusion : `${conclusion} (no premises)`;
 }

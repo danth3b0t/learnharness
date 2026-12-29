@@ -452,6 +452,22 @@ describe("ChainTableBody — the floating selection bar (never shifts layout)", 
 		const html = render({ selectMode: true, selection: new Set(["a", "d"]) });
 		assert.ok(html.includes("2 nodes → 2 chains"), "no follows-edge survives inside the selection");
 	});
+
+	it("distinguishes partial arguments and warns about over-limit picks without changing them", () => {
+		const partial = render({ selectMode: true, selection: new Set(["a", "c1"]) });
+		assert.match(partial, /premises outside/i);
+		const complete = render({ selectMode: true, selection: new Set(["a", "b", "c1"]) });
+		assert.doesNotMatch(complete, /premises outside/i);
+		const nodes = Array.from({ length: 65 }, (_, i) => node("id" + i, "N" + i, "S", "chat1"));
+		const selection = new Set(nodes.map((n) => n.id));
+		const over = render({ nodes, chains: [], selectMode: true, selection });
+		assert.match(over, /65 nodes/);
+		assert.match(over, /Remove 1 node.*64/);
+		assert.ok(over.includes('data-testid="chain-clear"'));
+		assert.equal(selection.size, 65);
+		selection.delete("id64");
+		assert.doesNotMatch(render({ nodes, chains: [], selectMode: true, selection }), /Remove 1 node/);
+	});
 });
 
 describe("ChainTableBody — the fuzzy search (grouped + auto-expand)", () => {
