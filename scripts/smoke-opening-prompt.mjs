@@ -409,7 +409,22 @@ try {
 		const draft = "Graph selection retry " + route;
 		await fill(draft);
 		const before = creates.length;
-		await clickTest("practice-props-chip");
+		if (route === "/") {
+			await clickTest("practice-props-chip");
+		} else {
+			const reads = await page.$eval('[data-testid="practice-props-chip"]', chip => {
+				const fetch = window.fetch;
+				let count = 0;
+				window.fetch = (input, init) => {
+					if (input === "/api/graph") count++;
+					return fetch(input, init);
+				};
+				try { chip.click(); chip.click(); } finally { window.fetch = fetch; }
+				return count;
+			});
+			assert.equal(reads, 1, "double-clicking the practice chip must share the pending graph read");
+			checks.push("double-clicking the standalone picker opens a single graph snapshot");
+		}
 		for (const id of sources) await clickTest("cluster-checkbox-" + id);
 		await page.waitForFunction(() => document.querySelector('[data-testid="chain-practice-done"]')?.disabled);
 		await clickTest("chain-table-close");

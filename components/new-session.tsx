@@ -309,7 +309,11 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	};
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef<AbortController | null>(null);
-	useLayoutEffect(() => () => startingRef.current?.abort(), []);
+	const graphRead = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => {
+		startingRef.current?.abort();
+		graphRead.current?.abort();
+	}, []);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState<string>();
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
@@ -325,24 +329,29 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const openPicker = () => {
-		if (startingRef.current) return;
+		if (startingRef.current || graphRead.current) return;
 		if (snapshot) {
 			setPickerOpen(true);
 			return;
 		}
-		void fetch("/api/graph")
+		const request = new AbortController();
+		graphRead.current = request;
+		void fetch("/api/graph", { signal: request.signal })
 			.then((r) => {
 				if (!r.ok) throw new Error("Graph unavailable");
 				return r.json() as Promise<GraphSnapshot>;
 			})
 			.then((snap) => {
-				if (startingRef.current) return;
+				if (request.signal.aborted) return;
 				if (!Array.isArray(snap?.propositions) || !Array.isArray(snap?.chains)) throw new Error("Graph unavailable");
 				setSnapshot(snap);
 				setPickerOpen(true);
 			})
 			.catch(() => {
-				if (!startingRef.current) setStartError("Couldn’t load the graph. Your draft is still here. Reopen the picker to retry.");
+				if (!request.signal.aborted) setStartError("Couldn’t load the graph. Your draft is still here. Reopen the picker to retry.");
+			})
+			.finally(() => {
+				if (graphRead.current === request) graphRead.current = null;
 			});
 	};
 
@@ -380,6 +389,8 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 			return; // The learner replaces it explicitly, then sends again.
 		}
 		const start = new AbortController();
+		graphRead.current?.abort();
+		graphRead.current = null;
 		startingRef.current = start;
 		setBusy(true);
 		setStartError(undefined);

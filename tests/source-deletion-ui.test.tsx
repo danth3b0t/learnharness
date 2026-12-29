@@ -176,6 +176,26 @@ it("a deleted session pick must be acknowledged before editing, while surviving 
 	assert.deepEqual(changes[1]?.map((n) => n.id), ["Updated", "Kept", "New"]);
 });
 
+it("minimal home ignores an older graph read that finishes after a revision", async () => {
+	let first = true;
+	let release!: (response: Response) => void;
+	globalThis.fetch = async (url) => {
+		if (url === "/api/chats") return Response.json({ chats: [] });
+		if (url !== "/api/graph") throw new Error("No synthetic cost response");
+		if (first) {
+			first = false;
+			return new Promise<Response>((resolve) => { release = resolve; });
+		}
+		return Response.json({ propositions: [sourceNode("Kept", "a")], chains: [], sessions: {}, fileSources: {} });
+	};
+	await mount(<MinimalHome />);
+	await act(async () => { window.dispatchEvent(new CustomEvent("lh:graph-revision")); });
+	const summary = () => document.querySelector('[data-testid="knowledge-summary"]')!.textContent!;
+	assert.match(summary(), /1 proposition/);
+	await act(async () => { release(Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} })); });
+	assert.match(summary(), /1 proposition/);
+});
+
 it("minimal home refreshes its snapshot and summary immediately after source deletion, without a reload", async () => {
 	let current = directory(); current.sources = current.sources.slice(0, 1);
 	globalThis.fetch = async (url, init) => {
