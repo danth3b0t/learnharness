@@ -302,31 +302,14 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 
 	// Ancestry over the FULL chain set: every node id reachable as a
 	// premise behind an id (A⟹X makes A an ancestor of X; [X,C]⟹Y makes
-	// both A and C ancestors of Y). This memoized, cycle-guarded walk ranks
-	// alternatives as before; ancestry does not prove that a chain can fire.
+	// both A and C ancestors of Y). Ancestry ranks alternatives. Only
+	// the forward proof below can establish that a chain can fire.
 	const premisesOf = new Map<string, string[][]>();
 	for (const line of lines) {
 		const bucket = premisesOf.get(line.conclusion);
 		if (bucket === undefined) premisesOf.set(line.conclusion, [line.premises]);
 		else bucket.push(line.premises);
 	}
-	const ancestryMemo = new Map<string, Set<string>>();
-	const ancestry = (id: string, visiting: Set<string>): Set<string> => {
-		const memo = ancestryMemo.get(id);
-		if (memo !== undefined) return memo;
-		const out = new Set<string>();
-		if (visiting.has(id)) return out;
-		visiting.add(id);
-		for (const premises of premisesOf.get(id) ?? []) {
-			for (const premise of premises) {
-				out.add(premise);
-				for (const ancestor of ancestry(premise, visiting)) out.add(ancestor);
-			}
-		}
-		visiting.delete(id);
-		ancestryMemo.set(id, out);
-		return out;
-	};
 
 	// Per conclusion: greedy in (premiseCount, createdAt, key).
 	const byConclusion = new Map<
@@ -383,21 +366,32 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		return false;
 	};
 	for (const [conclusion, candidates] of byConclusion) {
+		if (candidates.length < 2) continue;
 		candidates.sort(
 			(a, b) =>
 				a.premises.length - b.premises.length ||
 				a.createdAt.localeCompare(b.createdAt) ||
 				a.key.localeCompare(b.key),
 		);
+		// Traverse iteratively and cache once per ranked argument, only
+		// while comparing this conclusion. A Set visits new entries once,
+		// even on a cycle or a path deeper than the JS call stack.
+		const ancestry = new Map<string, Set<string>>();
 		const rankedKeepers: typeof candidates = [];
 		for (const candidate of candidates) {
 			const candidateSet = new Set(candidate.premises);
 			const alternative = rankedKeepers.find((k) => {
 				// The original ranking: strict subset, then ancestry-cover.
 				if (k.premises.every((p) => candidateSet.has(p))) return true;
-				const covered = new Set(k.premises);
-				for (const p of k.premises) {
-					for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
+				let covered = ancestry.get(k.key);
+				if (!covered) {
+					covered = new Set(k.premises);
+					for (const id of covered) {
+						for (const premises of premisesOf.get(id) ?? []) {
+							for (const premise of premises) covered.add(premise);
+						}
+					}
+					ancestry.set(k.key, covered);
 				}
 				return candidate.premises.every((p) => covered.has(p));
 			});
@@ -475,7 +469,11 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
  *  another source, and purging that source must reveal the original. */
 export function getVisibleGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
 	const { nodes, chains } = getGraph(graphStore);
-	return { nodes, chains: simplifyChains(chains) };
+	// A dangling intermediate cannot be used to prove a visible argument
+	// redundant. Keep the underlying source rows intact for recovery.
+	const live = new Set(nodes.map((n) => n.id));
+	const complete = chains.filter((c) => live.has(c.conclusion) && c.premises.every((p) => live.has(p)));
+	return { nodes, chains: simplifyChains(complete) };
 }
 
 /** The DERIVED view — what the canvas renders. A SINGLE-premise chain
@@ -623,7 +621,16 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	// Resting layout (Option A): the positions ledger, when the settle has
 	// ever run. Absent on a fresh graph — the view falls back to its own
 	// one-shot pass until the first merge writes the ledger.
-	const positions = deps.graphStore.readPositions();
+	const positions = { ...deps.graphStore.readPositions() };
+	// Deletion can reveal a hidden junction without running a new settle.
+	// Anchor it halfway between the premise centroid and conclusion until
+	// the next layout pass. Never move a saved point or rewrite on read.
+	for (const { id, premises, conclusion } of view.impLinks) {
+		const end = positions[conclusion];
+		if (positions[id] || !end || !premises.length || !premises.every((p) => positions[p])) continue;
+		const mean = (axis: "x" | "y") => premises.reduce((sum, p) => sum + positions[p]![axis], 0) / premises.length;
+		positions[id] = { x: (mean("x") + end.x) / 2, y: (mean("y") + end.y) / 2 };
+	}
 
 	return {
 		nodes,
